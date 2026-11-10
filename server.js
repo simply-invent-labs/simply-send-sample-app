@@ -125,6 +125,16 @@ function getWebSetupClient() {
   });
 }
 
+// Fetch IDs from the configured region rather than constructing them from location names.
+app.get('/api/domain-use-cases', async (req, res) => {
+  try {
+    return res.json(await getWebSetupClient().domains.getUseCases());
+  } catch (error) {
+    return res.status(error instanceof SimplySendHttpError ? error.statusCode : 500)
+      .json({ error: error.message || 'Unable to list domain use cases' });
+  }
+});
+
 /**
  * Endpoints for Contacts Directory
  */

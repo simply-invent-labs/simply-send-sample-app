@@ -95,3 +95,22 @@ npm audit fix --force
 
 ## License
 MIT
+
+### Regional domain use cases
+
+Set `SIMPLYSEND_WAPI_URL` to the selected region's Web Setup API URL and use credentials belonging to that region.
+
+`GET /api/domain-use-cases` demonstrates `client.domains.getUseCases()` with the Node SDK. Its response contains `data.useCases`; select an available entry by `useCase` (`tx` or `mk`) and pass its `id` unchanged to `client.domains.create()` as `useCaseId`.
+
+Public IDs are `TX-US-EST-1` / `MK-US-EST-1`, `TX-AU-SYD-1` / `MK-AU-SYD-1`, `TX-CA-CNT-1` / `MK-CA-CNT-1`, and `TX-EU-FRK-1` / `MK-EU-FRK-1`. Use discovery rather than hardcoding an ID when switching regions. The response does not expose internal provider-region metadata.
+
+```javascript
+const { data: { useCases } } = await client.domains.getUseCases();
+const transactional = useCases.find(item => item.useCase === 'tx' && item.canSendEmail);
+if (!transactional) throw new Error('Transactional domain setup is unavailable in this region');
+const domain = await client.domains.create({
+  domain: 'example.com',
+  useCaseId: transactional.id,
+});
+console.log(domain.dnsRecords);
+```
