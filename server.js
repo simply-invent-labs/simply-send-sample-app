@@ -121,6 +121,7 @@ function getWebSetupClient() {
   return new SimplySendWebSetupClient({
     accountId: resolvedAccountId,
     apiKey: resolvedWapi,
+    ...(process.env.SIMPLYSEND_REGION && { region: process.env.SIMPLYSEND_REGION }),
     ...(resolvedWapiUrl && { baseUrl: resolvedWapiUrl })
   });
 }
@@ -432,6 +433,7 @@ app.post('/api/send/transactional', async (req, res) => {
     const client = new SimplySendTransactionalClient({
       accountId: resolvedAccountId,
       apiKey: resolvedTapi,
+      ...(process.env.SIMPLYSEND_REGION && { region: process.env.SIMPLYSEND_REGION }),
       ...(resolvedTapiUrl && { baseUrl: resolvedTapiUrl })
     });
 
@@ -491,6 +493,7 @@ app.post('/api/send/marketing', async (req, res) => {
     const client = new SimplySendMarketingClient({
       accountId: resolvedAccountId,
       apiKey: resolvedMapi,
+      ...(process.env.SIMPLYSEND_REGION && { region: process.env.SIMPLYSEND_REGION }),
       ...(resolvedMapiUrl && { baseUrl: resolvedMapiUrl })
     });
 

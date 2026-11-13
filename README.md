@@ -86,10 +86,7 @@ Apply safe security patches automatically:
 ```bash
 npm audit fix
 ```
-If there are major version updates required to resolve deep vulnerabilities, run:
-```bash
-npm audit fix --force
-```
+Review major dependency upgrades separately and test them before updating; avoid forcing incompatible upgrades into a release.
 
 ---
 
@@ -98,7 +95,7 @@ MIT
 
 ### Regional domain use cases
 
-Set `SIMPLYSEND_WAPI_URL` to the selected region's Web Setup API URL and use credentials belonging to that region.
+Set `SIMPLYSEND_REGION` to `us`, `au`, `ca`, or `eu` and use credentials belonging to that region. An explicit `SIMPLYSEND_WAPI_URL` overrides the region's default API URL.
 
 `GET /api/domain-use-cases` demonstrates `client.domains.getUseCases()` with the Node SDK. Its response contains `data.useCases`; select an available entry by `useCase` (`tx` or `mk`) and pass its `id` unchanged to `client.domains.create()` as `useCaseId`.
 
@@ -114,3 +111,7 @@ const domain = await client.domains.create({
 });
 console.log(domain.dnsRecords);
 ```
+
+Regional sending applies to all three clients: Web Setup, transactional and marketing. `SIMPLYSEND_REGION` accepts `us`, `au`, `ca`, or `eu`; an explicit API URL overrides it for that client. Use SDK 6.1.0 or later, or configure each API URL explicitly using the selected region in the [API reference](https://simplysend.dev/docs/api). Never reuse credentials from another region. This example app should not be exposed publicly with live credentials without adding authentication and access controls suitable for your deployment.
+
+After SDK 6.1.0 has been published, run `npm install simplysend@^6.1.0` in this app to refresh its dependency and lockfile before testing or deploying it. Do not rely on an existing installed 6.0.0 package to apply the `region` option.
