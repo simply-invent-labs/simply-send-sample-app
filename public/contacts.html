@@ -266,7 +266,7 @@
         </div>
 
         <div class="filter-bar">
-          <input type="text" id="contactSearch" class="search-input" placeholder="Search by email prefix..." oninput="loadContacts()">
+          <input type="email" id="contactSearch" class="search-input" placeholder="Search by exact email" onchange="loadContacts()">
         </div>
 
         <div class="table-container">
@@ -275,7 +275,7 @@
               <tr>
                 <th>Email</th>
                 <th>Name</th>
-                <th>Status</th>
+                <th>Phone</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -376,31 +376,7 @@
           <div class="form-group">
             <label for="contactPhone">Phone Number</label>
             <input type="text" id="contactPhone" placeholder="+1234567890">
-          </div>
-          <div class="form-group">
-            <label for="contactStatus">Global Status</label>
-            <select id="contactStatus" class="search-input" style="background-color: rgba(10, 15, 25, 0.6);">
-              <option value="active">Active</option>
-              <option value="unsubscribed">Unsubscribed</option>
-              <option value="bounced">Bounced</option>
-              <option value="complained">Complained</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="contactConsentMethod">Consent Method <span class="required-star">*</span></label>
-            <select id="contactConsentMethod" class="search-input" style="background-color: rgba(10, 15, 25, 0.6);" required>
-              <option value="single_opt_in" selected>Single Opt-In (Form/Checkbox)</option>
-              <option value="double_opt_in">Double Opt-In (Verification Link)</option>
-              <option value="imported">Imported (CSV upload)</option>
-              <option value="web_form">Web Form Signup</option>
-              <option value="implicit_api">Implicit API Creation</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="contactConsentDetails">Consent Details <span class="required-star">*</span></label>
-            <input type="text" id="contactConsentDetails" placeholder="API registration trigger" required value="Sandbox Web UI Submission">
+            <p class="subtitle">Email and phone details are set when creating a contact. Editing updates names only.</p>
           </div>
         </div>
         <button type="submit" class="submit-button">Save Contact</button>
@@ -449,21 +425,14 @@
             <label for="subConsentMethod">Consent Method</label>
             <select id="subConsentMethod" class="search-input" style="background-color: rgba(10, 15, 25, 0.6);">
               <option value="single_opt_in" selected>Single Opt-In</option>
-              <option value="double_opt_in">Double Opt-In</option>
               <option value="imported">Imported</option>
               <option value="web_form">Web Form</option>
             </select>
           </div>
           <div class="form-group">
             <label for="subConsentDetails">Consent Details</label>
-            <input type="text" id="subConsentDetails" value="Subscription join request" placeholder="Checkbox verified">
+            <input type="text" id="subConsentDetails" placeholder="Describe the consent received" required>
           </div>
-        </div>
-        <div class="form-group checkbox-group">
-          <label class="checkbox-label">
-            <input type="checkbox" id="subIsActive" checked>
-            <span>Set Status to Active immediately</span>
-          </label>
         </div>
         <button type="submit" class="submit-button">Subscribe Contact</button>
       </form>
@@ -474,6 +443,7 @@
     // Selected states
     let selectedSubscriptionGroupId = null;
     let selectedGroupName = '';
+    let editingContactId = null;
 
     // Page Load initializer
     window.addEventListener('DOMContentLoaded', () => {
@@ -504,20 +474,35 @@
       }, 4000);
     }
 
+    function showTableError(id, columns, message) {
+      const tbody = document.getElementById(id);
+      tbody.replaceChildren();
+      const row = document.createElement('tr');
+      const cell = document.createElement('td');
+      cell.colSpan = columns;
+      cell.className = 'empty-state';
+      cell.textContent = message;
+      row.appendChild(cell);
+      tbody.appendChild(row);
+    }
+
     // Modal Control wrappers
-    function openContactModal(email = '', firstName = '', lastName = '', phone = '', status = 'active') {
+    function openContactModal(contact = null) {
       document.getElementById('contactForm').reset();
-      const isEdit = !!email;
+      const isEdit = !!contact;
+      editingContactId = contact?.contactId || null;
+      const email = contact?.details?.find(detail => detail.type === 'email')?.normalizedValue || '';
+      const phone = contact?.details?.find(detail => detail.type === 'phone')?.normalizedValue || '';
       
       document.getElementById('contactModalTitle').textContent = isEdit ? 'Edit Global Contact' : 'Add Global Contact';
       document.getElementById('contactEmail').value = email;
       document.getElementById('contactEmail').disabled = isEdit;
+      document.getElementById('contactPhone').disabled = isEdit;
       
       if (isEdit) {
-        document.getElementById('contactFirstName').value = firstName || '';
-        document.getElementById('contactLastName').value = lastName || '';
+        document.getElementById('contactFirstName').value = contact.firstName || '';
+        document.getElementById('contactLastName').value = contact.lastName || '';
         document.getElementById('contactPhone').value = phone || '';
-        document.getElementById('contactStatus').value = status || 'active';
       }
       
       document.getElementById('contactModal').classList.add('active');
@@ -547,6 +532,7 @@
       try {
         const response = await fetch('/api/contacts?limit=100');
         const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Unable to load contacts');
         const contacts = data.data?.contacts || [];
         
         if (contacts.length === 0) {
@@ -554,12 +540,17 @@
           return;
         }
 
-        contacts.forEach(c => {
+        contacts.forEach(c => (c.details || []).filter(detail => detail.type === 'email').forEach(detail => {
           const opt = document.createElement('option');
-          opt.value = c.email;
-          opt.textContent = `${c.email} (${c.firstName || ''} ${c.lastName || ''})`.trim();
+          opt.value = detail.normalizedValue;
+          opt.dataset.contactId = c.contactId;
+          opt.textContent = `${detail.normalizedValue} (${c.firstName || ''} ${c.lastName || ''})`.trim();
           select.appendChild(opt);
-        });
+        }));
+        if (select.options.length === 1) {
+          showToast('error', 'No contacts with an email address are available.');
+          return;
+        }
 
         document.getElementById('subscribeModal').classList.add('active');
       } catch (err) {
@@ -579,6 +570,7 @@
       try {
         const response = await fetch(`/api/contacts${query}`);
         const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to load contacts');
         const contacts = result.data?.contacts || [];
         
         const tbody = document.getElementById('contactsTableBody');
@@ -593,7 +585,7 @@
           const tr = document.createElement('tr');
           
           const tdEmail = document.createElement('td');
-          tdEmail.textContent = c.email;
+          tdEmail.textContent = (c.details || []).filter(detail => detail.type === 'email').map(detail => detail.normalizedValue).join(', ') || '-';
           tdEmail.setAttribute('style', 'font-weight: 500;');
           tr.appendChild(tdEmail);
 
@@ -602,23 +594,25 @@
           tr.appendChild(tdName);
 
           const tdStatus = document.createElement('td');
-          const span = document.createElement('span');
-          span.className = `status-badge status-${c.globalStatus || 'active'}`;
-          span.textContent = c.globalStatus || 'active';
-          tdStatus.appendChild(span);
+          tdStatus.textContent = (c.details || []).filter(detail => detail.type === 'phone').map(detail => detail.normalizedValue).join(', ') || '-';
           tr.appendChild(tdStatus);
 
           const tdActions = document.createElement('td');
-          tdActions.innerHTML = `
-            <button class="btn-small btn-primary" style="margin-right: 6px; padding: 4px 8px; font-size: 11px;" onclick="openContactModal('${c.email}', '${c.firstName || ''}', '${c.lastName || ''}', '${c.phone || ''}', '${c.globalStatus || 'active'}')">Edit</button>
-            <button class="btn-small btn-danger-outline" style="padding: 4px 8px; font-size: 11px;" onclick="deleteContact('${c.email}')">Delete</button>
-          `;
+          const edit = document.createElement('button');
+          edit.className = 'btn-small btn-primary';
+          edit.textContent = 'Edit';
+          edit.onclick = () => openContactModal(c);
+          const remove = document.createElement('button');
+          remove.className = 'btn-small btn-danger-outline';
+          remove.textContent = 'Delete';
+          remove.onclick = () => deleteContact(c.contactId);
+          tdActions.append(edit, remove);
           tr.appendChild(tdActions);
 
           tbody.appendChild(tr);
         });
       } catch (err) {
-        document.getElementById('contactsTableBody').innerHTML = `<tr><td colspan="4" class="empty-state" style="color: #f87171;">Failed to load contacts: ${err.message}</td></tr>`;
+        showTableError('contactsTableBody', 4, `Failed to load contacts: ${err.message}`);
       }
     }
 
@@ -629,14 +623,11 @@
         firstName: document.getElementById('contactFirstName').value.trim(),
         lastName: document.getElementById('contactLastName').value.trim(),
         phone: document.getElementById('contactPhone').value.trim(),
-        globalStatus: document.getElementById('contactStatus').value,
-        consentMethod: document.getElementById('contactConsentMethod').value,
-        consentDetails: document.getElementById('contactConsentDetails').value.trim(),
       };
 
       try {
-        const response = await fetch('/api/contacts', {
-          method: 'POST',
+        const response = await fetch(editingContactId ? `/api/contacts/${encodeURIComponent(editingContactId)}` : '/api/contacts', {
+          method: editingContactId ? 'PATCH' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
@@ -658,11 +649,11 @@
       }
     }
 
-    async function deleteContact(email) {
-      if (!confirm(`Are you sure you want to delete contact '${email}' globally? This will also remove all their subscription list memberships.`)) return;
+    async function deleteContact(contactId) {
+      if (!confirm('Delete this contact globally? This also removes their subscription memberships.')) return;
 
       try {
-        const response = await fetch(`/api/contacts/${encodeURIComponent(email)}`, {
+        const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}`, {
           method: 'DELETE'
         });
         const result = await response.json();
@@ -686,6 +677,7 @@
       try {
         const response = await fetch('/api/groups');
         const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to load groups');
         const groups = result.data?.groups || [];
         
         const tbody = document.getElementById('groupsTableBody');
@@ -716,7 +708,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        document.getElementById('groupsTableBody').innerHTML = `<tr><td colspan="2" class="empty-state" style="color: #f87171;">Failed to load groups: ${err.message}</td></tr>`;
+        showTableError('groupsTableBody', 2, `Failed to load groups: ${err.message}`);
       }
     }
 
@@ -775,6 +767,7 @@
 
         const response = await fetch(`/api/groups/${subscriptionGroupId}/subscribers`);
         const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to load subscribers');
         const subscribers = result.data?.subscribers || [];
 
         tbody.innerHTML = '';
@@ -800,15 +793,17 @@
           tr.appendChild(tdStatus);
 
           const tdActions = document.createElement('td');
-          tdActions.innerHTML = `
-            <button class="btn-small btn-danger-outline" style="padding: 4px 8px; font-size: 11px;" onclick="removeSubscriber('${sub.email}')">Unsubscribe/Remove</button>
-          `;
+          const remove = document.createElement('button');
+          remove.className = 'btn-small btn-danger-outline';
+          remove.textContent = 'Unsubscribe/Remove';
+          remove.onclick = () => removeSubscriber(sub.email);
+          tdActions.appendChild(remove);
           tr.appendChild(tdActions);
 
           tbody.appendChild(tr);
         });
       } catch (err) {
-        document.getElementById('subscribersTableBody').innerHTML = `<tr><td colspan="3" class="empty-state" style="color: #f87171;">Failed to load subscribers: ${err.message}</td></tr>`;
+        showTableError('subscribersTableBody', 3, `Failed to load subscribers: ${err.message}`);
       }
     }
 
@@ -818,7 +813,7 @@
 
       const payload = {
         email: document.getElementById('subEmail').value,
-        isActive: document.getElementById('subIsActive').checked,
+        contactId: document.getElementById('subEmail').selectedOptions[0]?.dataset.contactId,
         consentMethod: document.getElementById('subConsentMethod').value,
         consentDetails: document.getElementById('subConsentDetails').value.trim()
       };

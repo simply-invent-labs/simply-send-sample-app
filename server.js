@@ -1,28 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import crypto from 'crypto';
-
-/**
- * Computes the secure MD5 contactIdentifier format required by SimplySend SDK: channel:md5(normalizedValue)
- */
-function getContactIdentifier(input) {
-  if (typeof input !== 'string') return '';
-  const val = input.trim();
-  if (val.startsWith('email_') || val.startsWith('phone_')) {
-    return val; // already a secure identifier
-  }
-  if (val.includes('@')) {
-    const hashed = crypto.createHash('md5').update(val.toLowerCase()).digest('hex');
-    return `email_${hashed}`;
-  }
-  // assume phone
-  const cleanPhone = val.replace(/[\s().-]/g, '');
-  const hashed = crypto.createHash('md5').update(cleanPhone).digest('hex');
-  return `phone_${hashed}`;
-}
-
+import { fileURLToPath, pathToFileURL } from 'url';
 import {
   SimplySendTransactionalClient,
   SimplySendMarketingClient,
@@ -142,13 +121,12 @@ app.get('/api/domain-use-cases', async (req, res) => {
   app.get('/api/contacts', async (req, res) => {
   try {
     const client = getWebSetupClient();
-    const { limit, search, status, lastKey } = req.query;
-    const response = await client.contacts.listContacts({
-      ...(limit && { limit: parseInt(limit) }),
-      ...(search && { search }),
-      ...(status && { status }),
-      ...(lastKey && { lastKey })
-    });
+    const { limit, search, cursor } = req.query;
+    const query = { ...(limit && { limit: parseInt(limit, 10) }), ...(cursor && { cursor }) };
+    if (search && !isValidEmail(search)) return res.status(400).json({ error: 'Enter a complete email address to search.' });
+    const response = search
+      ? await client.contacts.lookupContacts({ ...query, type: 'email', value: search })
+      : await client.contacts.listContacts(query);
     return res.status(200).json(response);
   } catch (error) {
     console.error('List contacts failed:', error);
@@ -162,12 +140,10 @@ app.get('/api/domain-use-cases', async (req, res) => {
   }
 });
 
-app.get('/api/contacts/:email', async (req, res) => {
+app.get('/api/contacts/:contactId', async (req, res) => {
   try {
     const client = getWebSetupClient();
-    const { email } = req.params;
-    const contactIdentifier = getContactIdentifier(email);
-    const response = await client.contacts.getContact(contactIdentifier);
+    const response = await client.contacts.getContact(req.params.contactId);
     return res.status(200).json(response);
   } catch (error) {
     console.error('Get contact failed:', error);
@@ -184,22 +160,18 @@ app.get('/api/contacts/:email', async (req, res) => {
 app.post('/api/contacts', async (req, res) => {
   try {
     const client = getWebSetupClient();
-    const { email, firstName, lastName, phone, globalStatus, consentMethod, consentDetails, customFields } = req.body;
+    const { email, firstName, lastName, phone, customFields } = req.body;
     if (!email || !isValidEmail(email)) {
       return res.status(400).json({ error: 'Invalid or missing email address.' });
     }
-    const contactIdentifier = getContactIdentifier(email);
-    const response = await client.contacts.updateContact(contactIdentifier, {
-      email,
+    const response = await client.contacts.createContact({
+      emails: [email],
       ...(firstName !== undefined && { firstName }),
       ...(lastName !== undefined && { lastName }),
-      ...(phone !== undefined && { phone }),
-      ...(globalStatus !== undefined && { globalStatus }),
-      ...(consentMethod !== undefined && { consentMethod }),
-      ...(consentDetails !== undefined && { consentDetails }),
+      ...(phone && { phones: [phone] }),
       ...(customFields !== undefined && { customFields })
     });
-    return res.status(200).json(response);
+    return res.status(201).json(response);
   } catch (error) {
     console.error('Create/Update contact failed:', error);
     if (error instanceof SimplySendValidationError) {
@@ -212,12 +184,21 @@ app.post('/api/contacts', async (req, res) => {
   }
 });
 
-app.delete('/api/contacts/:email', async (req, res) => {
+app.patch('/api/contacts/:contactId', async (req, res) => {
+  try {
+    const { firstName, lastName } = req.body;
+    return res.json(await getWebSetupClient().contacts.updateContact(req.params.contactId, { firstName, lastName }));
+  } catch (error) {
+    return res.status(error instanceof SimplySendHttpError ? error.statusCode : error instanceof SimplySendValidationError ? 400 : 500).json({ error: error.message });
+  }
+});
+
+app.delete('/api/contacts/:contactId', async (req, res) => {
   try {
     const client = getWebSetupClient();
-    const { email } = req.params;
-    const contactIdentifier = getContactIdentifier(email);
-    const response = await client.contacts.deleteContact(contactIdentifier);
+    const response = await client.contacts.deleteContacts([req.params.contactId]);
+    const result = response.data?.results?.find(item => item.contactId === req.params.contactId);
+    if (!result?.deleted) return res.status(409).json({ error: result?.error || 'Contact could not be deleted.' });
     return res.status(200).json(response);
   } catch (error) {
     console.error('Delete contact failed:', error);
@@ -276,12 +257,12 @@ app.get('/api/groups/:subscriptionGroupId/subscribers', async (req, res) => {
   try {
     const client = getWebSetupClient();
     const { subscriptionGroupId } = req.params;
-    const { limit, search, isActive, lastKey } = req.query;
+    const { limit, isActive, cursor } = req.query;
+    if (isActive !== undefined && !['true', 'false'].includes(isActive)) return res.status(400).json({ error: 'isActive must be true or false.' });
     const response = await client.contacts.listSubscribers(subscriptionGroupId, {
       ...(limit && { limit: parseInt(limit) }),
-      ...(search && { search }),
-      ...(isActive !== undefined && { isActive }),
-      ...(lastKey && { lastKey })
+      ...(isActive !== undefined && { isActive: isActive === 'true' }),
+      ...(cursor && { cursor })
     });
     return res.status(200).json(response);
   } catch (error) {
@@ -300,16 +281,13 @@ app.post('/api/groups/:subscriptionGroupId/subscribers', async (req, res) => {
   try {
     const client = getWebSetupClient();
     const { subscriptionGroupId } = req.params;
-    const { email, isActive, consentMethod, consentDetails } = req.body;
+    const { contactId, email, consentMethod, consentDetails } = req.body;
     if (!email || !isValidEmail(email)) {
       return res.status(400).json({ error: 'Invalid or missing email address.' });
     }
-    const contactIdentifier = getContactIdentifier(email);
-    const response = await client.contacts.addSubscriber(subscriptionGroupId, contactIdentifier, {
-      email,
-      isActive: isActive !== false,
-      ...(consentMethod && { consentMethod }),
-      ...(consentDetails && { consentDetails })
+    if (!contactId || !consentMethod || !consentDetails) return res.status(400).json({ error: 'Contact and consent details are required.' });
+    const response = await client.contacts.addSubscriber(subscriptionGroupId, {
+      contactId, email, consent: { method: consentMethod, details: consentDetails }
     });
     return res.status(201).json(response);
   } catch (error) {
@@ -328,8 +306,7 @@ app.delete('/api/groups/:subscriptionGroupId/subscribers/:email', async (req, re
   try {
     const client = getWebSetupClient();
     const { subscriptionGroupId, email } = req.params;
-    const contactIdentifier = getContactIdentifier(email);
-    const response = await client.contacts.deleteSubscriber(subscriptionGroupId, contactIdentifier);
+    const response = await client.contacts.deleteSubscriber(subscriptionGroupId, { type: 'email', value: email });
     return res.status(200).json(response);
   } catch (error) {
     console.error('Delete subscriber failed:', error);
@@ -526,7 +503,10 @@ app.post('/api/send/marketing', async (req, res) => {
 });
 
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`SimplySend sample app is running on http://localhost:${PORT}`);
-});
+export { app };
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  const PORT = process.env.PORT || 3000;
+  app.listen(PORT, () => {
+    console.log(`SimplySend sample app is running on http://localhost:${PORT}`);
+  });
+}

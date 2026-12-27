@@ -5,11 +5,12 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "express": "^5.2.1",
-    "simplysend": "^6.0.0"
+    "simplysend": "^8.1.0"
   },
   "private": true,
   "engines": {
